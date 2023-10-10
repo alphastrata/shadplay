@@ -53,7 +53,89 @@ fn fragment(
     return disk;
 }
 
-fn raymarch_disk(ray: vec3f, zero_position: vec3f) -> vec4f {
+
+fn blackhole(uv: vec2f, iResolution: vec2f) -> vec4f {
+    var colOut = vec4(0.0);
+
+    var fragCoordRot = vec2f(0.0);
+    fragCoordRot.x = fragCoord.x * 0.985 + fragCoord.y * 0.174;
+    fragCoordRot.y = fragCoord.y * 0.985 - fragCoord.x * 0.174;
+    fragCoordRot += vec2(-0.06, 0.12) * iResolution.xy;
+
+    for (var j: i32 = 0; j < AA; j++) {
+        for (var i: i32 = 0; i < AA; i++) {
+        //setting up camera
+            var ray: vec3f = normalize(vec3((fragCoordRot - iResolution.xy * .5 + vec2(i, j) / (float(AA))) / iResolution.x, 1));
+            var pos: vec3f = vec3(0., 0.05, -(20. * iMouse.xy / iResolution.y - 10.0) * (20. * iMouse.xy / iResolution.y - 10.0) * .05);
+            var angle: vec2f = vec2(iTime * 0.1, .2);
+
+            angle.y = (2. * iMouse.y / iResolution.y) * 3.14 + 0.1 + 3.14;
+            let dist: f32 = length(pos);
+            rotate3D(pos, angle);
+
+            angle.xy -= min(.3 / dist, 3.14) * vec2(1, 0.5);
+            rotate(ray, angle);
+
+            var col: vec4f = vec4(0.);
+            var glow: vec4f = vec4(0.);
+            var outCol: vec4f = vec4(100.);
+
+            for (var disks: i32 = 0; disks < 20; disks++) //steps {
+
+            for (var h: i32 = 0; h < 6; h++) { 
+            //reduces tests for exit conditions (to minimise branching) 
+                var dotpos: f32 = dot(pos, pos);
+                var invDist: f32 = inversesqrt(dotpos); // 1/distance to BH
+                var centDist: f32 = dotpos * invDist; 	// distance to BH
+                var stepDist: f32 = 0.92 * abs(pos.y / (ray.y));  //conservative distance to disk (y==0)   
+                var farLimit: f32 = centDist * 0.5; //limit step size far from to BH
+                var closeLimit: f32 = centDist * 0.1 + 0.05 * centDist * centDist * (1. / BLACK_HOLE_SIZE); //limit step size closse to BH
+                stepDist = min(stepDist, min(farLimit, closeLimit));
+
+                var invDistSqr: f32 = invDist * invDist;
+                var bendForce: f32 = stepDist * invDistSqr * BLACK_HOLE_SIZE * 0.625;  //bending force
+                ray = normalize(ray - (bendForce * invDist) * pos);  //bend ray towards BH
+                pos += stepDist * ray;
+
+                glow += vec4(1.2, 1.1, 1, 1.0) * (0.01 * stepDist * invDistSqr * invDistSqr * clamp(centDist * (2.) - 1.2, 0., 1.)); //adds fairly cheap glow
+            }
+
+            var dist2: f32 = length(pos);
+
+            if dist2 < BLACK_HOLE_SIZE * 0.1 { 
+                //ray sucked in to BH 
+                outCol = vec4(col.rgb * col.a + glow.rgb * (1. - col.a), 1.) ;
+                        break;
+            } else if dist2 > BLACK_HOLE_SIZE * 1000. { 
+            // ray escaped
+                var bg = background(ray, t);
+                outCol = vec4f(col.rgb * col.a + bg.rgb * (1. - col.a) + glow.rgb * (1. - col.a), 1.);       
+                        break;
+            } else if abs(pos.y) <= BLACK_HOLE_SIZE * 0.002 { 
+                        //ray hit accretion disk 
+                var diskCol = raymarchDisk(ray, pos);   //render disk
+                pos.y = 0.;
+                pos += abs(BLACK_HOLE_SIZE * 0.001 / ray.y) * ray;
+                col = vec4(diskCol.rgb * (1. - col.a) + col.rgb, col.a + diskCol.a * (1. - col.a));
+            }
+        }
+   
+            //if the ray never escaped or got sucked in
+        if outCol.r == 100.0 {
+            outCol = vec4(col.rgb + glow.rgb * (col.a + glow.a), 1.);
+
+            col = outCol;
+            col.rgb = pow(col.rgb, vec3(0.6));
+
+            colOut += col / float(AA * AA);
+        }
+    }
+    return colOut;
+}
+
+
+
+fn raymarch_disk(ray,:, vec3f, zero_position, : vec3f) -> vec4f {
     let t = globals.time * SPEED; // we don't have constant iTime and I like to control the speed of animations from const.
 
     // Probably the disk and its sizing?
@@ -105,8 +187,8 @@ fn raymarch_disk(ray: vec3f, zero_position: vec3f) -> vec4f {
 
         // -sin + cos, and sin cos is usually a rotation...
         let rot = t * (DISK_ROTATION_SPEED % 8192.0); //QUESTION: suspicious power of 2...
-        let x:f32 = -position.z * sin(rot) + position.x * cos(rot);
-        let y:f32 = position.x * sin(rot) + position.z * cos(rot);
+        let x: f32 = -position.z * sin(rot) + position.x * cos(rot);
+        let y: f32 = position.x * sin(rot) + position.z * cos(rot);
         let xy = vec2f(x, y);
 
 
@@ -121,38 +203,37 @@ fn raymarch_disk(ray: vec3f, zero_position: vec3f) -> vec4f {
 
         let extra_width: f32 = noise * 1.0 * (1.0 - clamp(i * (1.0 / DISK_TEXTURE_LAYERS) * 2.0 - 1.0, 0.0, 1.0)); // TODO: (1.0/BLABLACK_HOLE_SIZE is used so many times we should just do it once...)
 
-        let lhs_clamp: f32 = noise * (intensity + extra_width) * ((1.0 / BLACK_HOLE_SIZE) * 10.0 + 0.01) * dist * dist_mult;
-        //DEBUGGING LHS_CLAMP SOMEHOW IT'S A VEC2f???
-        // let veclhs2:vec2f = vec2f(lhs_clamp);
-        // let veclhs3:vec3f = vec3f(lhs_clamp);
-        // let test_alpha = clamp(20.0, 0.0, 1.0);
-        let alpha:f32 = clamp(lhs.x, 0.0, 1.0);
-
+        // let lhs_clamp: f32 = noise * (intensity + extra_width) * ((1.0 / BLACK_HOLE_SIZE) * 10.0 + 0.01) * dist * dist_mult;
+        let alpha: f32 = clamp(noise * (intensity + extra_width) * ((1.0 / BLACK_HOLE_SIZE) * 10.0 + 0.01) * dist * dist_mult, 0.0, 1.0);
         var col = 2.0 * mix(vec3(0.3, 0.2, 0.15) * inside_col, inside_col, min(1., intensity * 2.));
-        out = clamp(vec4(col*alpha + out.rgb*(1.-alpha), out.a*(1.-alpha) + alpha), vec4(0.), vec4(1.));
+        out = clamp(vec4(col * alpha + out.rgb * (1. - alpha), out.a * (1. - alpha) + alpha), vec4(0.), vec4(1.));
 
         length_pos_local *= (1.0 / BLACK_HOLE_SIZE);
 
         o_rgb += red_shift * (intensity * 1.0 + 0.5) * (1.0 / DISK_TEXTURE_LAYERS) * 100.0 * dist_mult / (length_pos_local * length_pos_local);
     }
 
-    // let o_r= clamp((o_rgb.r - 0.005), 0.0, 1.0);
-    // let o_b= clamp((o_rgb.b - 0.005), 0.0, 1.0);
-    // let o_g= clamp((o_rgb.g - 0.005), 0.0, 1.0);
-
-    // return vec4f(o_r, o_b, o_g, out.a);
+    o_rgb.r = clamp(o_rgb.r - 0.005, 0.0, 1.0);
+    o_rgb.g = clamp(o_rgb.g - 0.005, 0.0, 1.0);
+    o_rgb.b = clamp(o_rgb.b - 0.005, 0.0, 1.0);
     return vec4f(o_rgb, out.a);
-    
+
     // return vec4f(1.0, 1.0, 1.0, 0.0); // no disk 
 }
 
 
+// Here's a breakdown of what the function does:
+// 1. `vector.yz = cos(angle.y)*vector.yz + sin(angle.y)*vec2(-1,1)*vector.zy;`: This line rotates the vector around the y-axis. The `cos(angle.y)*vector.yz` term preserves the part of the vector that's aligned with the y-axis, while the `sin(angle.y)*vec2(-1,1)*vector.zy` term adds in the part of the vector that's perpendicular to the y-axis.
+// 2. `vector.xz = cos(angle.x)*vector.xz + sin(angle.x)*vec2(-1,1)*vector.zx;`: This line rotates the vector around the x-axis in a similar way.
+// The function modifies the input vector in place, meaning that after calling this function, the original vector will have been rotated by the specified angles.
+// Please note that this function assumes that your vector components are arranged in a certain way (x, y, z). If your components are arranged differently, you may need to adjust which components are being rotated.
+fn rotate3D(vector,:, vec3<f32, >, angle, : vec2<, f32>) -> vec3<f32> {
+    var temp_yz = cos(angle.y) * vector.yz + sin(angle.y) * vec2<f32>(-1.0, 1.0) * vector.zy;
+    var temp_xz = cos(angle.x) * vector.xz + sin(angle.x) * vec2<f32>(-1.0, 1.0) * vector.zx;
+    return vec3<f32>(temp_xz.x, temp_yz.x, temp_yz.y);
+}
 
-
-
-
-
-fn background(ray: vec3f, texture: vec4f) -> vec4f {
+fn background(ray,:, vec3f, texture, : vec4f) -> vec4f {
     var uv = ray.xy;
     if abs(ray.x) > 0.5 {
         uv.x = ray.z;
@@ -190,7 +271,7 @@ fn background(ray: vec3f, texture: vec4f) -> vec4f {
 }
 
 // Creates a pretty even noise (I have no idea how...)
-fn value_noise(p: vec2f, f: f32) -> f32 {
+fn value_noise(p,:, vec2f, f, : f32) -> f32 {
     let b1: f32 = hash21(floor(p * f + vec2(0.0, 0.)));
     let br: f32 = hash21(floor(p * f + vec2(1.0, 0.)));
     let t1: f32 = hash21(floor(p * f + vec2(0.0, 1.)));
@@ -205,10 +286,10 @@ fn value_noise(p: vec2f, f: f32) -> f32 {
 }
 
 // Hash 2 into 1
-fn hash21(x: vec2f) -> f32 {
+fn hash21(x,:, vec2f) -> f32 {
     return (hash(x.x + hash(x.y)));
 }
 // Hash 1 into 1
-fn hash(x: f32) -> f32 {
+fn hash(x,:, f32) -> f32 {
     return fract(sin(x) * 152754.742);
 }
